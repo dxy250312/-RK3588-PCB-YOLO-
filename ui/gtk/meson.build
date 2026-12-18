@@ -21,6 +21,7 @@ sources = files(
   'src/models/detection_record.vala',
   'src/services/storage_service.vala',
   'src/services/pipeline_service.vala',
+  'src/services/conveyor_bridge_service.vala',
   'src/services/hardware_service.vala',
   'src/services/detector_runner.vala',
   'src/widgets/defect_list.vala',

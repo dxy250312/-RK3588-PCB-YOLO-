@@ -6,6 +6,13 @@ The format follows the spirit of Keep a Changelog, and this project uses semanti
 
 ## [Unreleased]
 
+### Conveyor integration
+
+- Added Arduino UNO firmware for infrared and isolated photoelectric sensing.
+- Integrated a persistent Python bridge into the GTK application with GPIO-only as the default.
+- Added board-ID checks, manual release for rejected boards, heartbeat timeout handling, protocol documentation and regression tests.
+
+
 ### Added
 
 - Bilingual README with reproducible training and deployment workflow.

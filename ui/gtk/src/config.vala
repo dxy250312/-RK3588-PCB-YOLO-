@@ -144,12 +144,6 @@ namespace Config {
     public const string CAPTURE_DIR = "../../runtime/photos";
     /** port/end.c 参考 time.json 输出 */
     public const string CAPTURE_TIME_JSON = "../../runtime/time.json";
-    /** GPIO chip path for RK3588 GPIO3. */
-    public const string SENSOR_GPIO_CHIP = "/dev/gpiochip3";
-    public const int SENSOR_GPIO_LINE = 9;
-    /** 官方 sysfs 编号: GPIO3_B1 = 3 * 32 + 1 * 8 + 1 = 105 */
-    public const int SENSOR_SYSFS_GPIO = 105;
-    public const int SENSOR_POLL_INTERVAL_MS = 100;
     public const string CONVEYOR_GPIO_CHIP = "/dev/gpiochip3";
     public const int CONVEYOR_GPIO_A5_LINE = 5;
     public const int CONVEYOR_GPIO_A7_LINE = 7;
@@ -157,8 +151,28 @@ namespace Config {
     public const int ALARM_SYSFS_GPIO = 103;
     /** 缺陷报警最短保持时间，避免蜂鸣器被立即放行动作关掉 */
     public const int ALARM_MIN_HOLD_MS = 3000;
+
+    /** Persistent Python bridge used for Arduino USB serial control. */
+    public const string CONVEYOR_BRIDGE_SCRIPT = "../../src/run_conveyor_bridge.py";
+    public const int CONVEYOR_BAUDRATE = 115200;
+    public const int CONVEYOR_HEARTBEAT_MS = 1000;
+    public const string PHOTOELECTRIC_GPIO_VALUE = "/sys/class/gpio/gpio105/value";
+    public const int PHOTOELECTRIC_ACTIVE_LEVEL = 1;
     /** 默认触发后延时 */
     public const int DEFAULT_DELAY_MS = 500;
+
+    public string get_conveyor_sensor_source () {
+        string? value = Environment.get_variable ("PCB_SENSOR_SOURCE");
+        if (value == "photoelectric_gpio" || value == "vendor_ir") {
+            return value;
+        }
+        return "gpio_only";
+    }
+
+    public string get_conveyor_serial_device () {
+        string? value = Environment.get_variable ("PCB_CONVEYOR_SERIAL");
+        return value != null && value.strip () != "" ? value : "/dev/pcb_conveyor";
+    }
     /** UI 预览帧宽度，实际显示会继续随窗口自适应 */
     public const int PREVIEW_WIDTH = 640;
     /** UI 预览帧高度，实际显示会继续随窗口自适应 */

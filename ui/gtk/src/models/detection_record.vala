@@ -6,20 +6,22 @@ public class DetectionRecord : Object {
     public string original_image_path { get; set; default = ""; }
     public string annotated_image_path { get; set; default = ""; }
     public bool has_defect { get; set; default = false; }
-    public List<DefectInfo> defects { get; private set; }
+    private List<DefectInfo> _defects = new List<DefectInfo> ();
+    public unowned List<DefectInfo> defects {
+        get { return _defects; }
+    }
 
     public int total_defect_count {
         get { return (int) defects.length (); }
     }
 
     public DetectionRecord () {
-        defects = new List<DefectInfo> ();
         timestamp = new DateTime.now_local ().format ("%Y-%m-%d %H:%M:%S");
         record_id = "PCB-" + new DateTime.now_local ().format ("%Y%m%d-%H%M%S");
     }
 
     public void add_defect (DefectInfo defect) {
-        defects.append (defect);
+        _defects.append (defect);
         has_defect = true;
     }
 

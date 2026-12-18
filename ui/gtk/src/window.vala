@@ -49,15 +49,20 @@ public class MainWindow : Gtk.ApplicationWindow {
 
     private void connect_signals () {
         defect_panel.start_clicked.connect (() => {
+            if (hardware.has_board_held ()) {
+                run_one_detection_cycle ();
+                return;
+            }
+            if (!hardware.start_conveyor ()) {
+                defect_panel.set_error_state ("传送带启动失败，请检查 Arduino 串口连接");
+                return;
+            }
             defect_panel.set_sensor_waiting_state ();
             hardware.start_wait_for_sensor_high ();
         });
 
         defect_panel.release_clicked.connect (() => {
-            hardware.start_conveyor ();
-            is_detecting = false;
-            defect_panel.set_ready_state ();
-            image_viewer.start_video_preview ();
+            confirm_manual_release ();
         });
 
         defect_panel.save_settings_clicked.connect ((delay_ms) => {
@@ -80,6 +85,20 @@ public class MainWindow : Gtk.ApplicationWindow {
         hardware.status_changed.connect ((state, message_text) => {
             defect_panel.set_flow_status (message_text);
         });
+        hardware.automatic_release_confirmed.connect (() => {
+            finish_release_cycle ("无缺陷，Arduino已确认自动放行");
+        });
+        hardware.manual_release_ready.connect (() => {
+            defect_panel.set_release_enabled (true);
+            defect_panel.set_flow_status ("Arduino已锁定缺陷板，请人工处理后确认放行");
+        });
+        hardware.manual_release_confirmed.connect (() => {
+            finish_release_cycle ("人工放行已由Arduino确认");
+        });
+        hardware.manual_release_recovered.connect ((board_id) => {
+            is_detecting = true;
+            defect_panel.set_recovered_manual_state (board_id);
+        });
 
         pipeline.result_received.connect (on_result_received);
         detector.detection_finished.connect ((record, result_image_path) => {
@@ -96,6 +115,36 @@ public class MainWindow : Gtk.ApplicationWindow {
             main_stack.visible_child_name = "detect";
             history_button.visible = true;
         });
+    }
+
+    private void confirm_manual_release () {
+        var dialog = new Gtk.MessageDialog (
+            this,
+            Gtk.DialogFlags.MODAL,
+            Gtk.MessageType.WARNING,
+            Gtk.ButtonsType.OK_CANCEL,
+            "确认缺陷板已经人工处理，可以放行？"
+        );
+        dialog.response.connect ((response_id) => {
+            if (response_id == Gtk.ResponseType.OK) {
+                if (hardware.release_current_board ()) {
+                    defect_panel.set_release_enabled (false);
+                    defect_panel.set_flow_status ("人工放行命令已发送，等待Arduino确认...");
+                } else {
+                    defect_panel.set_error_state ("人工放行命令发送失败，传送带保持停止");
+                }
+            }
+            dialog.close ();
+        });
+        dialog.present ();
+    }
+
+    private void finish_release_cycle (string message_text) {
+        is_detecting = false;
+        defect_panel.set_sensor_waiting_state ();
+        defect_panel.set_flow_status (message_text);
+        image_viewer.start_video_preview ();
+        hardware.start_wait_for_sensor_high ();
     }
 
     private void build_header_bar () {
@@ -196,13 +245,9 @@ public class MainWindow : Gtk.ApplicationWindow {
         image_viewer.load_image (image_path, record.record_id, record.timestamp);
         storage_service.save_record (record);
 
-        if (record.has_defect) {
-            hardware.stop_conveyor ();
-            defect_panel.set_release_enabled (true);
-        } else {
-            hardware.start_conveyor ();
-            defect_panel.set_release_enabled (false);
-            is_detecting = false;
+        defect_panel.set_release_enabled (false);
+        if (!hardware.submit_detection_result (record.has_defect)) {
+            defect_panel.set_error_state ("检测结果发送失败，板件继续保持锁定");
         }
 
         hardware.release_cycle_resources ();

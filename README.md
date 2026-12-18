@@ -7,6 +7,12 @@ English name: PCB Defect YOLO Intelligent Inspection System on RK3588
 This project is an edge AI inspection system for bare PCB defect detection. It provides YOLOv11-P2 model configuration, training scripts, ONNX export, RKNN conversion, RK3588 inference, GPIO control, camera preview/capture, and desktop UI source code.
 
 
+## 传送带联调 / Conveyor integration
+
+新增 Arduino UNO 双传感器固件、RK3588 串口桥和 GTK 控制流程。默认使用只读 GPIO 模式。接入电机前请先阅读[接线和验收步骤](docs/CONVEYOR.md)与[串口协议](docs/CONVEYOR_PROTOCOL.md)。
+
+The GTK application defaults to GPIO-only sensing. Arduino control is opt-in. See the [integration guide](docs/CONVEYOR.md) and [serial protocol](docs/CONVEYOR_PROTOCOL.md) before connecting a motor.
+
 ## 项目简介 / Project Introduction
 
 系统用于在 RK3588 开发板上完成 PCB 缺陷检测闭环：UI 预览摄像头画面，光电传感器触发拍照，RKNN 模型完成缺陷检测，UI 显示结果，GPIO 输出可用于报警。

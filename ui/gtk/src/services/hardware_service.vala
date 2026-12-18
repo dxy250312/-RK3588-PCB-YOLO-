@@ -2,8 +2,8 @@
 // 模块: services/hardware_service.vala — UI 硬件接口层
 // =============================================================================
 // 说明:
-//   这里集中封装 GPIO、传送带、摄像头拍照和资源释放接口。
-//   当前版本优先保证 UI 主控流程可验证；GPIO/传送带先使用 mock 状态，
+//   这里集中封装串口传送带、GPIO报警、摄像头拍照和资源释放接口。
+//   到位传感器由常驻 Python 桥统一接入 Arduino 红外或 RK3588 GPIO105。
 //   Camera capture uses the same GStreamer style pipeline as the preview command.
 // =============================================================================
 
@@ -25,6 +25,7 @@ public enum SystemState {
 
 public class HardwareService : Object {
 
+    private ConveyorBridgeService conveyor;
     private bool sensor_monitoring = false;
     private uint delay_timer_id = 0;
     private uint sensor_wait_timer_id = 0;
@@ -35,8 +36,52 @@ public class HardwareService : Object {
     public signal void sensor_high ();
     public signal void sensor_wait_failed (string message);
     public signal void status_changed (SystemState state, string message);
+    public signal void automatic_release_confirmed ();
+    public signal void manual_release_ready ();
+    public signal void manual_release_confirmed ();
+    public signal void manual_release_recovered (int64 board_id);
+
+    public HardwareService () {
+        conveyor = new ConveyorBridgeService ();
+
+        conveyor.bridge_ready.connect ((source) => {
+            status_changed (SystemState.IDLE, "传送带控制已连接，传感器方案: %s".printf (source));
+        });
+        conveyor.board_arrived.connect ((board_id) => {
+            if (!sensor_monitoring) {
+                status_changed (SystemState.SENSOR_TRIGGERED, "板件 %lld 已到位，等待界面进入检测状态".printf (board_id));
+                return;
+            }
+            on_sensor_high ();
+        });
+        conveyor.manual_wait_recovered.connect ((board_id) => {
+            status_changed (SystemState.NG_STOP, "恢复到待人工放行板件 %lld".printf (board_id));
+            manual_release_recovered (board_id);
+        });
+        conveyor.state_changed.connect ((state) => {
+            status_changed (SystemState.IDLE, "Arduino状态: %s".printf (state));
+        });
+        conveyor.command_acknowledged.connect ((command, result) => {
+            status_changed (SystemState.IDLE, "传送带命令 %s 已确认: %s".printf (command, result));
+            if (command == "RESULT" && result == "RUNNING") {
+                automatic_release_confirmed ();
+            } else if (command == "RESULT" && result == "WAIT_MANUAL") {
+                manual_release_ready ();
+            } else if (command == "RELEASE" && result == "RUNNING") {
+                manual_release_confirmed ();
+            }
+        });
+        conveyor.bridge_fault.connect ((message_text) => {
+            status_changed (SystemState.ERROR, message_text);
+            sensor_wait_failed (message_text);
+        });
+    }
 
     public void start_sensor_monitor () {
+        if (!conveyor.start ()) {
+            sensor_monitoring = false;
+            return;
+        }
         sensor_monitoring = true;
         status_changed (SystemState.PREVIEW, "传感器监听已启动，等待 PCB 到位");
     }
@@ -48,38 +93,8 @@ public class HardwareService : Object {
     }
 
     public void start_wait_for_sensor_high () {
-        if (sensor_wait_timer_id != 0) {
-            status_changed (SystemState.PREVIEW, "正在等待 PCB 到位");
-            return;
-        }
-
         sensor_monitoring = true;
         status_changed (SystemState.PREVIEW, "等待 PCB 到位");
-
-        string error_message = "";
-        int level = read_sensor_level (out error_message);
-        if (level == 1) {
-            on_sensor_high ();
-            return;
-        }
-        if (level < 0) {
-            status_changed (SystemState.PREVIEW, "%s；继续等待 GPIO105 可读".printf (error_message));
-        }
-
-        sensor_wait_timer_id = Timeout.add ((uint) Config.SENSOR_POLL_INTERVAL_MS, () => {
-            string poll_error = "";
-            int poll_level = read_sensor_level (out poll_error);
-            if (poll_level == 1) {
-                sensor_wait_timer_id = 0;
-                on_sensor_high ();
-                return false;
-            }
-            if (poll_level < 0) {
-                status_changed (SystemState.PREVIEW, "%s；继续等待 GPIO105 可读".printf (poll_error));
-                return true;
-            }
-            return true;
-        });
     }
 
     public void stop_wait_for_sensor_high () {
@@ -103,18 +118,48 @@ public class HardwareService : Object {
         if (alarm_hold_active) {
             alarm_release_requested = true;
             status_changed (SystemState.PASS, "传送带继续运行，报警保持中");
-            return true;
+            return conveyor.run_belt ();
         }
 
         set_alarm_output (false);
-        status_changed (SystemState.PASS, "传送带继续运行，报警已关闭");
-        return true;
+        bool sent = conveyor.run_belt ();
+        status_changed (SystemState.PASS, sent ? "传送带启动命令已发送" : "传送带启动命令发送失败");
+        return sent;
+    }
+
+    public bool has_board_held () {
+        return conveyor.controller_state == "BOARD_HELD";
     }
 
     public bool stop_conveyor () {
-        start_alarm_hold ();
-        status_changed (SystemState.NG_STOP, "检测到缺陷，报警已开启");
-        return true;
+        bool sent = conveyor.stop_belt ();
+        status_changed (SystemState.IDLE, sent ? "传送带安全停止命令已发送" : "传送带停止命令发送失败");
+        return sent;
+    }
+
+    public bool submit_detection_result (bool has_defect) {
+        if (has_defect) {
+            start_alarm_hold ();
+            bool sent = conveyor.submit_result (true);
+            status_changed (SystemState.NG_STOP, "检测到缺陷，保持停车并等待人工确认");
+            return sent;
+        }
+
+        set_alarm_output (false);
+        bool sent = conveyor.submit_result (false);
+        status_changed (SystemState.PASS, "无缺陷，自动放行命令已发送");
+        return sent;
+    }
+
+    public bool release_current_board () {
+        if (alarm_hold_active) {
+            alarm_release_requested = true;
+        } else {
+            set_alarm_output (false);
+        }
+        bool sent = conveyor.release_current_board ();
+        status_changed (SystemState.MANUAL_RELEASE, sent ? "人工放行命令已发送" : "人工放行命令发送失败");
+        return sent;
     }
 
     public bool set_alarm_output (bool enabled) {
@@ -187,6 +232,8 @@ public class HardwareService : Object {
     public void release_gpio_resources () {
         clear_alarm_hold_timer ();
         set_alarm_output (false);
+        conveyor.stop_belt ();
+        conveyor.shutdown ();
         status_changed (SystemState.IDLE, "GPIO 资源释放接口已调用");
     }
 
@@ -258,64 +305,6 @@ public class HardwareService : Object {
         }
         alarm_hold_active = false;
         alarm_release_requested = false;
-    }
-
-    private int read_sensor_level (out string error_message) {
-        error_message = "";
-        string sysfs_value_path = "/sys/class/gpio/gpio%d/value".printf (Config.SENSOR_SYSFS_GPIO);
-        if (FileUtils.test (sysfs_value_path, FileTest.EXISTS)) {
-            try {
-                string contents;
-                FileUtils.get_contents (sysfs_value_path, out contents);
-                string value = contents.strip ();
-                if (value == "0" || value == "1") {
-                    return int.parse (value);
-                }
-                error_message = "GPIO3_B1 读取值异常: %s".printf (value);
-                return -1;
-            } catch (Error e) {
-                error_message = "读取 GPIO3_B1 失败: %s".printf (e.message);
-                return -1;
-            }
-        }
-
-        string[] argv = {
-            "gpioget",
-            Config.SENSOR_GPIO_CHIP,
-            Config.SENSOR_GPIO_LINE.to_string ()
-        };
-
-        int exit_status = 0;
-        string stdout_text;
-        string stderr_text;
-        try {
-            Process.spawn_sync (
-                null,
-                argv,
-                null,
-                SpawnFlags.SEARCH_PATH,
-                null,
-                out stdout_text,
-                out stderr_text,
-                out exit_status
-            );
-        } catch (Error e) {
-            error_message = "无法执行 gpioget 读取 GPIO3_B1: %s".printf (e.message);
-            return -1;
-        }
-
-        if (exit_status != 0) {
-            error_message = "GPIO3_B1 读取失败: %s。请先按官方方式导出 GPIO105，或用有 GPIO 权限的用户运行 UI。".printf (stderr_text.strip ());
-            return -1;
-        }
-
-        string value = stdout_text.strip ();
-        if (value == "0" || value == "1") {
-            return int.parse (value);
-        }
-
-        error_message = "GPIO3_B1 读取值异常: %s".printf (value);
-        return -1;
     }
 
     private bool write_sysfs_gpio_value (int gpio_number, bool high, out string error_message) {

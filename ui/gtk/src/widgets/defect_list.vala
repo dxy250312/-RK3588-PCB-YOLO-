@@ -145,7 +145,7 @@ public class DefectListPanel : Gtk.Box {
     }
 
     private void build_start_button () {
-        start_button = new Gtk.Button.with_label ("手动触发检测");
+        start_button = new Gtk.Button.with_label ("启动传送带并等待板件");
         start_button.add_css_class ("start-button");
         start_button.add_css_class ("suggested-action");
         start_button.margin_top = 12;
@@ -162,7 +162,7 @@ public class DefectListPanel : Gtk.Box {
     }
 
     private void build_release_button () {
-        release_button = new Gtk.Button.with_label ("继续/放行，重新预览");
+        release_button = new Gtk.Button.with_label ("确认已处理并放行");
         release_button.sensitive = false;
         release_button.margin_top = 6;
         release_button.clicked.connect (() => {
@@ -190,7 +190,7 @@ public class DefectListPanel : Gtk.Box {
         status_stack.visible_child_name = "icon";
         spinner.stop ();
         start_button.sensitive = true;
-        start_button.label = "手动触发检测";
+        start_button.label = "启动传送带并等待板件";
         release_button.sensitive = false;
         start_button.remove_css_class ("destructive-action");
         start_button.add_css_class ("suggested-action");
@@ -236,8 +236,8 @@ public class DefectListPanel : Gtk.Box {
             status_label.set_markup ("<b><span foreground='#e74c3c'>有缺陷，等待处理</span></b>");
             total_defects_label.label = record.total_defect_count.to_string ();
             total_defects_label.add_css_class ("defect-count-bad");
-            release_button.sensitive = true;
-            set_status_bar_message ("有缺陷，传送带已停止，等待人工处理");
+            release_button.sensitive = false;
+            set_status_bar_message ("有缺陷，等待Arduino确认锁定状态");
         } else {
             status_icon.label = "OK";
             status_label.set_markup ("<b><span foreground='#27ae60'>无缺陷，自动放行</span></b>");
@@ -247,9 +247,10 @@ public class DefectListPanel : Gtk.Box {
             set_status_bar_message ("无缺陷，已自动放行");
         }
 
-        start_button.sensitive = true;
-        start_button.label = "手动触发检测";
-        start_button.grab_focus ();
+        // The current board is still interlocked until Arduino acknowledges
+        // automatic or manual release.
+        start_button.sensitive = false;
+        start_button.label = "等待传送带放行确认...";
     }
 
     public void set_error_state (string msg) {
@@ -259,8 +260,18 @@ public class DefectListPanel : Gtk.Box {
         status_label.set_markup ("<b><span foreground='#e67e22'>异常</span></b>");
         start_button.sensitive = true;
         start_button.label = "重试";
-        release_button.sensitive = true;
+        release_button.sensitive = false;
         set_status_bar_message (msg);
+    }
+
+    public void set_recovered_manual_state (int64 board_id) {
+        spinner.stop ();
+        status_stack.visible_child_name = "icon";
+        status_icon.label = "NG";
+        status_label.set_markup ("<b><span foreground='#e74c3c'>恢复到待人工放行状态</span></b>");
+        start_button.sensitive = false;
+        release_button.sensitive = true;
+        set_status_bar_message ("板件 %lld 仍由Arduino锁定，请核实后人工放行".printf (board_id));
     }
 
     private void populate_defect_list (DetectionRecord record) {

@@ -1,0 +1,5 @@
+# CH340/CH341 USB serial used by many Arduino UNO clones.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", SYMLINK+="pcb_conveyor", GROUP="dialout", MODE="0660"
+
+# Official Arduino UNO R3 USB interface.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2341", ATTRS{idProduct}=="0043", SYMLINK+="pcb_conveyor", GROUP="dialout", MODE="0660"
